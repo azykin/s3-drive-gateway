@@ -1,0 +1,49 @@
+name: Test and build
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache: false
+      - run: go vet ./... && go test -race -count=1 ./...
+      - run: go build -trimpath .
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m pip install boto3==1.45.8 rclone-bin==1.76.0
+          python tests/smoke.py
+      - run: docker build -t local/test:ci .
+      - name: Smoke test container
+        run: |
+          docker run --rm -d --name test-service -p 127.0.0.1:18080:8080 \
+            -e ADMIN_TOKEN="$(openssl rand -hex 24)" -e S3_ACCESS_KEY=ciuser \
+            -e S3_SECRET_KEY="$(openssl rand -hex 24)" local/test:ci
+          trap 'docker logs test-service; docker stop test-service' EXIT
+          curl --retry 8 --retry-connrefused --fail http://127.0.0.1:18080/healthz
+          docker exec test-service rclone version
+  publish:
+    needs: verify
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish versioned image
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_REF_NAME"
+          docker build -t "$image" .
+          docker push "$image"
