@@ -1,0 +1,11 @@
+/s3-drive-gateway
+.env
+.env.local
+/data/
+/credentials/
+/config.json
+*.db*
+*.conf
+*.test
+__pycache__/
+*.out
